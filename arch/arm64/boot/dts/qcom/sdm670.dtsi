@@ -3726,7 +3726,6 @@
 				 <&q6afecc LPASS_CLK_ID_INT_MCLK_0 LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
 			clock-names = "ahbix-clk", "mclk";
 
-			sound-name-prefix = "Digital";
 			#sound-dai-cells = <1>;
 
 			status = "disabled";
