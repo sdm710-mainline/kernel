@@ -32,7 +32,7 @@
 
 / {
 	model = "Xiaomi Mi 9 Lite (xiaomi-pyxis)";
-	compatible = "qcom,sdm670-mtp", "qcom,sdm670", "qcom,mtp";
+	compatible = "xiaomi,pyxis", "qcom,sdm670";
 	qcom,msm-id = <0x360 0 393 0>;
 	qcom,board-id = <35 0>;
 	chassis-type = "handset";
