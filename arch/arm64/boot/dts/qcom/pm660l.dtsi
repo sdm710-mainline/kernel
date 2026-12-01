@@ -119,7 +119,6 @@
 					  "cdc_ear_cnp_int",
 					  "cdc_hphr_cnp_int",
 					  "cdc_hphl_cnp_int";
-			sound-name-prefix = "Analog";
 			#sound-dai-cells = <1>;
 
 			status = "disabled";
