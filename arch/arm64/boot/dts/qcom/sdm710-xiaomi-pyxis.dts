@@ -911,12 +911,16 @@
 	qcom,mbhc-vthreshold-low = <75 150 237 437 437>;
 	qcom,mbhc-vthreshold-high = <75 150 237 437 437>;
 
+	sound-name-prefix = "Analog";
+
 	status = "okay";
 };
 
 &lpass_codec {
 	assigned-clocks = <&q6afecc LPASS_CLK_ID_INT_MCLK_0 LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
 	assigned-clock-rates = <9600000>;
+
+	sound-name-prefix = "Digital";
 
 	status = "okay";
 };
