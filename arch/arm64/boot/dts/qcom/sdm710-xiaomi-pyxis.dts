@@ -1208,7 +1208,7 @@
 
 /* SoC GPIO aka pinctrl */
 &tlmm {
-	gpio-reserved-ranges = <0 4>, <80 5>;
+	gpio-reserved-ranges = <0 4>, <81 4>;
 
 	/* GPIOs for display panel */
 	panel_default: panel-default-state {
