@@ -710,6 +710,12 @@
 			reg = <0 0x9e400000 0 0x1400000>;
 			no-map;
 		};
+
+		mdata_mem: mpss-metadata {
+			alloc-ranges = <0 0xa0000000 0 0x20000000>;
+			size = <0 0x4000>;
+			no-map;
+		};
 	};
 
 	timer {
@@ -1862,15 +1868,9 @@
 					<&rpmhpd SDM670_MSS>;
 			power-domain-names = "cx", "mx", "mss";
 
+			memory-region = <&mba_region>, <&mpss_region>, <&mdata_mem>;
+
 			status = "disabled";
-
-			mba {
-				memory-region = <&mba_region>;
-			};
-
-			mpss {
-				memory-region = <&mpss_region>;
-			};
 
 			glink-edge {
 				interrupts = <GIC_SPI 449 IRQ_TYPE_EDGE_RISING>;
