@@ -1710,6 +1710,7 @@ static void dpu_plane_atomic_print_state(struct drm_printer *p,
 	int i;
 
 	drm_printf(p, "\tstage=%d\n", pstate->stage);
+	drm_printf(p, "\tfod=%d\n", pstate->fod);
 
 	for (i = 0; i < PIPES_PER_PLANE; i++) {
 		pipe = &pstate->pipe[i];
@@ -1793,6 +1794,36 @@ static bool dpu_plane_format_mod_supported(struct drm_plane *plane,
 	return false;
 }
 
+static int dpu_plane_atomic_set_property(struct drm_plane *plane,
+					 struct drm_plane_state *state,
+					 struct drm_property *property,
+					 u64 val)
+{
+	struct dpu_kms *kms = _dpu_plane_get_kms(plane);
+
+	if (property == kms->fod_prop) {
+		to_dpu_plane_state(state)->fod = val;
+		return 0;
+	}
+
+	return -EINVAL;
+}
+
+static int dpu_plane_atomic_get_property(struct drm_plane *plane,
+					 const struct drm_plane_state *state,
+					 struct drm_property *property,
+					 u64 *val)
+{
+	struct dpu_kms *kms = _dpu_plane_get_kms(plane);
+
+	if (property == kms->fod_prop) {
+		*val = to_dpu_plane_state(state)->fod;
+		return 0;
+	}
+
+	return -EINVAL;
+}
+
 static const struct drm_plane_funcs dpu_plane_funcs = {
 		.update_plane = drm_atomic_helper_update_plane,
 		.disable_plane = drm_atomic_helper_disable_plane,
@@ -1800,6 +1831,8 @@ static const struct drm_plane_funcs dpu_plane_funcs = {
 		.atomic_duplicate_state = dpu_plane_duplicate_state,
 		.atomic_destroy_state = dpu_plane_destroy_state,
 		.atomic_print_state = dpu_plane_atomic_print_state,
+		.atomic_set_property = dpu_plane_atomic_set_property,
+		.atomic_get_property = dpu_plane_atomic_get_property,
 		.format_mod_supported = dpu_plane_format_mod_supported,
 };
 
@@ -1865,6 +1898,16 @@ static struct drm_plane *dpu_plane_init_common(struct drm_device *dev,
 		    DRM_MODE_ROTATE_0, supported_rotations);
 
 	drm_plane_enable_fb_damage_clips(plane);
+
+	/*
+	 * The userspace of the msm-4.9 SDE driver flags the plane that shows
+	 * the pressed under display fingerprint icon, the CRTC blends a dim
+	 * layer below it for the panel.
+	 */
+	if (!kms->fod_prop)
+		kms->fod_prop = drm_property_create_bool(dev, 0, "fod");
+	if (kms->fod_prop)
+		drm_object_attach_property(&plane->base, kms->fod_prop, 0);
 
 	DPU_DEBUG("%s created for pipe:%u id:%u\n", plane->name,
 					pipe, plane->base.id);

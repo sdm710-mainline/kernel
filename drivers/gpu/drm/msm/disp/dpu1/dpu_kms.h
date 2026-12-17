@@ -101,6 +101,9 @@ struct dpu_kms {
 	atomic_t bandwidth_ref;
 	struct icc_path *path[2];
 	u32 num_paths;
+
+	/* plane property flagging the pressed under display fingerprint icon */
+	struct drm_property *fod_prop;
 };
 
 struct vsync_info {
