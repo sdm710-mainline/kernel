@@ -61,6 +61,12 @@ enum qcom_scm_ice_cipher {
 
 bool qcom_scm_is_available(void);
 
+#define QCOM_SCM_RAW_MAX_ARGS	10
+#define QCOM_SCM_RAW_MAX_RETS	3
+
+int qcom_scm_call_raw(u32 owner, u32 svc, u32 cmd, u32 arginfo,
+		      const u64 *args, u64 *res);
+
 int qcom_scm_set_cold_boot_addr(void *entry);
 int qcom_scm_set_warm_boot_addr(void *entry);
 void qcom_scm_cpu_power_down(u32 flags);

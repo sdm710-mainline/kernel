@@ -2578,6 +2578,50 @@ bool qcom_scm_is_available(void)
 }
 EXPORT_SYMBOL_GPL(qcom_scm_is_available);
 
+/**
+ * qcom_scm_call_raw() - Perform an SCM call described by the caller
+ * @owner:	SMCCC owner of the call, ARM_SMCCC_OWNER_SIP or
+ *		ARM_SMCCC_OWNER_TRUSTED_OS
+ * @svc:	service ID
+ * @cmd:	command ID
+ * @arginfo:	description of the arguments, see QCOM_SCM_ARGS()
+ * @args:	QCOM_SCM_RAW_MAX_ARGS arguments
+ * @res:	optional buffer for the QCOM_SCM_RAW_MAX_RETS result values
+ *
+ * This is meant for the QSEECOM and SMCInvoke drivers carried over from the
+ * vendor kernel, which construct the requests to the secure world themselves.
+ * The call may sleep. Arguments that don't fit in registers are passed in a
+ * buffer allocated by this driver.
+ *
+ * Return: 0 on success, negative errno on failure.
+ */
+int qcom_scm_call_raw(u32 owner, u32 svc, u32 cmd, u32 arginfo,
+		      const u64 *args, u64 *res)
+{
+	struct qcom_scm_desc desc = {
+		.svc = svc,
+		.cmd = cmd,
+		.arginfo = arginfo,
+		.owner = owner,
+	};
+	struct qcom_scm_res scm_res = {};
+	int ret;
+
+	BUILD_BUG_ON(QCOM_SCM_RAW_MAX_ARGS != MAX_QCOM_SCM_ARGS);
+	BUILD_BUG_ON(QCOM_SCM_RAW_MAX_RETS != MAX_QCOM_SCM_RETS);
+
+	if (!qcom_scm_is_available())
+		return -EPROBE_DEFER;
+
+	memcpy(desc.args, args, sizeof(desc.args));
+	ret = qcom_scm_call(__scm->dev, &desc, &scm_res);
+	if (res)
+		memcpy(res, scm_res.result, sizeof(scm_res.result));
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(qcom_scm_call_raw);
+
 static int qcom_scm_fill_irq_fwspec_params(struct irq_fwspec *fwspec, u32 hwirq)
 {
 	if (hwirq >= GIC_SPI_BASE && hwirq <= GIC_MAX_SPI) {
