@@ -280,14 +280,6 @@
 		regulator-boot-on;
 	};
 
-	disp_3p0_en: display-3p0-regulator {
-		compatible = "regulator-fixed";
-		regulator-name = "disp_3p0_en";
-		gpios = <&tlmm 76 GPIO_ACTIVE_HIGH>;
-		enable-active-high;
-		regulator-boot-on;
-	};
-
 	vreg_s2b_1p05: vreg-s2b-regulator {
 		compatible = "regulator-fixed";
 		regulator-name = "vreg_s2b";
@@ -875,7 +867,7 @@
 		pinctrl-0 = <&panel_default>;
 		pinctrl-1 = <&panel_sleep>;
 
-		vddio-supply = <&disp_3p0_en>;
+		vddio-supply = <&vreg_l11a_1p8>;
 		vdd3p3-supply = <&vreg_l8b_3p3>;
 
 		port {
