@@ -853,7 +853,7 @@
 
 &mdss_dsi0 {
 	status = "okay";
-	vdda-supply = <&vreg_l11a_1p8>;
+	vdda-supply = <&vreg_l1a_1p225>;
 
 	panel: panel@0 {
 		status = "okay";
