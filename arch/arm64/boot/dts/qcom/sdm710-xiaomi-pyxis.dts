@@ -157,6 +157,13 @@
 		};
 	};
 
+	fingerprint {
+		compatible = "goodix,fingerprint";
+		interrupts-extended = <&tlmm 121 IRQ_TYPE_EDGE_RISING>;
+		reset-gpios = <&tlmm 80 GPIO_ACTIVE_LOW>;
+		vdd-supply = <&fod_vdd_ldo>;
+	};
+
 	gpio-keys {
 		compatible = "gpio-keys";
 		autorepeat;
@@ -418,6 +425,13 @@
 		compatible = "regulator-fixed";
 		regulator-name = "cam_uw_vdd_ldo";
 		gpios = <&tlmm 27 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+
+	fod_vdd_ldo: fod-vdd-ldo-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "fod_vdd_ldo";
+		gpios = <&tlmm 99 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
 	};
 };
