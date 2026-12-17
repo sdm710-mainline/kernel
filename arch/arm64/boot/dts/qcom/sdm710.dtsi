@@ -25,6 +25,39 @@
 	};
 };
 
+&gpu {
+	compatible = "qcom,adreno-616.0", "qcom,adreno";
+};
+
+&gpu_opp_table {
+	opp-610000000 {
+		opp-hz = /bits/ 64 <610000000>;
+		opp-level = <RPMH_REGULATOR_LEVEL_NOM_L1>;
+		opp-peak-kBps = <7216000>;
+		opp-supported-hw = <0x10>;
+	};
+
+	opp-504000000 {
+		opp-supported-hw = <0x12>;
+	};
+
+	opp-430000000 {
+		opp-supported-hw = <0x1f>;
+	};
+
+	opp-355000000 {
+		opp-supported-hw = <0x1f>;
+	};
+
+	opp-267000000 {
+		opp-supported-hw = <0x1f>;
+	};
+
+	opp-180000000 {
+		opp-supported-hw = <0x1f>;
+	};
+};
+
 &cdsp_pas {
 	glink-edge {
 		fastrpc {
