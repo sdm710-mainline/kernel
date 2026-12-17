@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/display/panel/samsung,ea8076.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Samsung EA8076 based 1080x2340 MIPI-DSI panels of Xiaomi phones
+
+maintainers:
+  - Ivan Vecera <ivan@cera.cz>
+
+description:
+  1080x2340 MIPI-DSI command mode AMOLED panels driven by the Samsung EA8076
+  display driver IC, as used in the Xiaomi Mi 9 SE (F2, 5.97"), Mi 9 Lite /
+  CC9 (F3B, 6.39") and Mi CC9 Meitu (F3M, 6.39"). The panel modules generate
+  the ELVDD and ELVSS rails internally.
+
+allOf:
+  - $ref: panel-common.yaml#
+
+properties:
+  compatible:
+    enum:
+      - samsung,ea8076-f2
+      - samsung,ea8076-f3b
+      - samsung,ea8076-f3m
+
+  reg:
+    maxItems: 1
+
+  vddio-supply:
+    description: 1.8V I/O voltage rail
+
+  vci-supply:
+    description: 3.0V analog voltage rail
+
+  reset-gpios: true
+  port: true
+
+required:
+  - compatible
+  - reg
+  - vddio-supply
+  - vci-supply
+  - reset-gpios
+  - port
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+
+    dsi {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        panel@0 {
+            compatible = "samsung,ea8076-f3b";
+            reg = <0>;
+
+            vddio-supply = <&vreg_l11a_1p8>;
+            vci-supply = <&vreg_l6b_3p0>;
+
+            reset-gpios = <&tlmm 75 GPIO_ACTIVE_LOW>;
+
+            port {
+                panel_in: endpoint {
+                    remote-endpoint = <&mdss_dsi0_out>;
+                };
+            };
+        };
+    };
+
+...
