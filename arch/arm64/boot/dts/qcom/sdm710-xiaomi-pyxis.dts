@@ -535,9 +535,9 @@
 			regulator-enable-ramp-delay = <250>;
 		};
 
-		vreg_l6b_3p3: ldo6 {
-			regulator-min-microvolt = <3008000>;
-			regulator-max-microvolt = <3300000>;
+		vreg_l6b_3p0: ldo6 {
+			regulator-min-microvolt = <3000000>;
+			regulator-max-microvolt = <3000000>;
 			regulator-enable-ramp-delay = <250>;
 		};
 
@@ -863,7 +863,7 @@
 		pinctrl-1 = <&panel_sleep>;
 
 		vddio-supply = <&vreg_l11a_1p8>;
-		vdd3p3-supply = <&vreg_l8b_3p3>;
+		vdd3p3-supply = <&vreg_l6b_3p0>;
 
 		port {
 			panel_in: endpoint {
