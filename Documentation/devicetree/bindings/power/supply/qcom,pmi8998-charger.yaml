@@ -40,6 +40,12 @@ properties:
 
   monitored-battery: true
 
+  '#cooling-cells':
+    const: 2
+    description:
+      The charger is a cooling device, which limits the charging current
+      to reduce the heat of the device.
+
 required:
   - compatible
   - reg
