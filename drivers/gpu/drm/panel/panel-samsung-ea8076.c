@@ -43,12 +43,15 @@
 
 #define EA8076_MAX_BRIGHTNESS	2047
 
+/* Lowest brightness level without PWM dimming, from the vendor device tree */
+#define EA8076_DC_THRESHOLD	610
+
 /*
  * Alpha of the black dim layer that compensates a brighter panel: with the
  * alpha of a brightness level, the screen looks like it does at that level
  * while the panel runs brighter, in high brightness mode for the fingerprint
- * sensor. The values come from the vendor device tree, the brightness levels
- * are ascending.
+ * sensor or at the DC dimming threshold. The values come from the vendor
+ * device tree, the brightness levels are ascending.
  */
 struct ea8076_dim_lut {
 	u16 brightness;
@@ -64,6 +67,9 @@ struct ea8076_desc {
 	/* Dim layer while the fingerprint sensor needs high brightness mode */
 	const struct ea8076_dim_lut *fod_dim_lut;
 	unsigned int fod_dim_lut_len;
+	/* Dim layer of DC dimming, for the panel at EA8076_DC_THRESHOLD */
+	const struct ea8076_dim_lut *dc_dim_lut;
+	unsigned int dc_dim_lut_len;
 };
 
 struct ea8076 {
@@ -77,8 +83,13 @@ struct ea8076 {
 	struct mutex lock;
 	/* High brightness mode requested by the user */
 	bool hbm;
-	/* Dim layer of the last frame sent */
+	/* DC dimming requested by the user */
+	bool dc_dimming;
+	/* Dim layer of the last frame sent and alpha of the DC dimming one */
 	enum drm_panel_dim_layer dim_layer;
+	u8 dc_dim_alpha;
+	/* Brightness level last sent to the panel */
+	u16 hw_brightness;
 };
 
 /* The vendor kernel votes 62 mA on both rails while the panel is on */
@@ -116,10 +127,84 @@ static u8 ea8076_brightness_to_alpha(const struct ea8076_dim_lut *lut,
 				  lut[i - 1].alpha, lut[i].alpha);
 }
 
+static u16 ea8076_alpha_to_brightness(const struct ea8076_dim_lut *lut,
+				      unsigned int len, u8 alpha)
+{
+	unsigned int i;
+
+	for (i = 0; i < len; i++)
+		if (lut[i].alpha <= alpha)
+			break;
+
+	if (!i)
+		return lut[0].brightness;
+	if (i == len)
+		return lut[len - 1].brightness;
+
+	return ea8076_interpolate(alpha, lut[i - 1].alpha, lut[i].alpha,
+				  lut[i - 1].brightness, lut[i].brightness);
+}
+
 /* Brightness level requested by the user, also while the panel is off */
 static u16 ea8076_brightness(struct ea8076 *ctx)
 {
 	return READ_ONCE(ctx->panel.backlight->props.brightness);
+}
+
+static int ea8076_write_brightness(struct ea8076 *ctx, u16 brightness)
+{
+	struct mipi_dsi_device *dsi = ctx->dsi;
+	int ret;
+
+	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
+	ret = mipi_dsi_dcs_set_display_brightness_large(dsi, brightness);
+	dsi->mode_flags |= MIPI_DSI_MODE_LPM;
+
+	if (!ret)
+		ctx->hw_brightness = brightness;
+
+	return ret;
+}
+
+/*
+ * DC dimming keeps the panel at EA8076_DC_THRESHOLD or above, where it does
+ * not use PWM, which flickers, and dims the screen with the top dim layer
+ * instead.
+ *
+ * The panel level for a newly requested brightness level while the dim layer
+ * of the previous level is still shown: the dim layer for the new level comes
+ * with the next frame.
+ */
+static u16 ea8076_dc_brightness(struct ea8076 *ctx, u16 brightness)
+{
+	const struct ea8076_desc *desc = ctx->desc;
+	u32 hw, shown;
+
+	if (!ctx->dc_dimming || !brightness)
+		return brightness;
+
+	/* Brightness level the screen shows now */
+	hw = ctx->hw_brightness ?: EA8076_DC_THRESHOLD;
+	shown = ea8076_alpha_to_brightness(desc->dc_dim_lut,
+					   desc->dc_dim_lut_len,
+					   ctx->dc_dim_alpha);
+	shown = DIV_ROUND_CLOSEST(shown * hw, EA8076_DC_THRESHOLD);
+	if (!shown)
+		return max(brightness, EA8076_DC_THRESHOLD);
+
+	return min(DIV_ROUND_CLOSEST(brightness * hw, shown),
+		   EA8076_MAX_BRIGHTNESS);
+}
+
+/* Set the panel level for the dim layer that comes with the next frame */
+static void ea8076_dc_adjust(struct ea8076 *ctx)
+{
+	u16 brightness = backlight_get_brightness(ctx->panel.backlight);
+
+	if (ctx->dc_dimming && brightness)
+		brightness = max(brightness, EA8076_DC_THRESHOLD);
+
+	ea8076_write_brightness(ctx, brightness);
 }
 
 static int ea8076_write_hbm(struct ea8076 *ctx, bool enable)
@@ -279,6 +364,8 @@ static int ea8076_unprepare(struct drm_panel *panel)
 	scoped_guard(mutex, &ctx->lock) {
 		fod_ui = ctx->dim_layer == DRM_PANEL_DIM_LAYER_FOD;
 		ctx->dim_layer = DRM_PANEL_DIM_LAYER_NONE;
+		ctx->dc_dim_alpha = 0;
+		ctx->hw_brightness = 0;
 	}
 
 	if (fod_ui)
@@ -306,6 +393,7 @@ static int ea8076_dim_get_alpha(struct drm_panel *panel,
 {
 	struct ea8076 *ctx = to_ea8076(panel);
 	const struct ea8076_desc *desc = ctx->desc;
+	u16 brightness;
 
 	guard(mutex)(&ctx->lock);
 
@@ -322,6 +410,19 @@ static int ea8076_dim_get_alpha(struct drm_panel *panel,
 							    desc->fod_dim_lut_len,
 							    ea8076_brightness(ctx));
 		return 1;
+	case DRM_PANEL_DIM_LAYER_TOP:
+		if (!ctx->dc_dimming)
+			return 0;
+
+		/* No dimming in HBM or with the backlight off */
+		brightness = ea8076_brightness(ctx);
+		if (ctx->hbm || !brightness)
+			*alpha = 0;
+		else
+			*alpha = ea8076_brightness_to_alpha(desc->dc_dim_lut,
+							    desc->dc_dim_lut_len,
+							    brightness);
+		return 1;
 	default:
 		return 0;
 	}
@@ -334,21 +435,37 @@ static void ea8076_dim_update(struct drm_panel *panel,
 	bool fod_ui = false;
 
 	scoped_guard(mutex, &ctx->lock) {
-		if (type == ctx->dim_layer || !ctx->panel.prepared)
+		bool dc_adjust = false;
+
+		if (!ctx->panel.prepared)
 			break;
 
-		/* The fingerprint sensor needs the high brightness mode */
-		if (type == DRM_PANEL_DIM_LAYER_FOD) {
-			if (!ctx->hbm)
-				ea8076_write_hbm(ctx, true);
-			fod_ui = true;
-		} else if (ctx->dim_layer == DRM_PANEL_DIM_LAYER_FOD) {
-			if (!ctx->hbm)
-				ea8076_write_hbm(ctx, false);
-			fod_ui = true;
+		if (type != ctx->dim_layer) {
+			/* The fingerprint sensor needs the high brightness mode */
+			if (type == DRM_PANEL_DIM_LAYER_FOD) {
+				if (!ctx->hbm)
+					ea8076_write_hbm(ctx, true);
+				fod_ui = true;
+			} else if (ctx->dim_layer == DRM_PANEL_DIM_LAYER_FOD) {
+				if (!ctx->hbm)
+					ea8076_write_hbm(ctx, false);
+				fod_ui = true;
+			} else {
+				/* DC dimming is switched on or off */
+				dc_adjust = true;
+			}
+
+			ctx->dim_layer = type;
 		}
 
-		ctx->dim_layer = type;
+		if (ctx->dim_layer == DRM_PANEL_DIM_LAYER_TOP &&
+		    ctx->dc_dim_alpha != alpha) {
+			ctx->dc_dim_alpha = alpha;
+			dc_adjust = true;
+		}
+
+		if (dc_adjust)
+			ea8076_dc_adjust(ctx);
 	}
 
 	/* Tell the fingerprint HAL that the frame with HBM is on its way */
@@ -364,9 +481,7 @@ static const struct drm_panel_dim_funcs ea8076_dim_funcs = {
 static int ea8076_bl_update_status(struct backlight_device *bl)
 {
 	struct ea8076 *ctx = bl_get_data(bl);
-	struct mipi_dsi_device *dsi = ctx->dsi;
 	u16 brightness = backlight_get_brightness(bl);
-	int ret;
 
 	guard(mutex)(&ctx->lock);
 
@@ -374,11 +489,8 @@ static int ea8076_bl_update_status(struct backlight_device *bl)
 	if (!ctx->panel.prepared)
 		return 0;
 
-	dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
-	ret = mipi_dsi_dcs_set_display_brightness_large(dsi, brightness);
-	dsi->mode_flags |= MIPI_DSI_MODE_LPM;
-
-	return ret;
+	return ea8076_write_brightness(ctx,
+				       ea8076_dc_brightness(ctx, brightness));
 }
 
 static const struct backlight_ops ea8076_bl_ops = {
@@ -460,9 +572,44 @@ static ssize_t fod_ui_show(struct device *dev, struct device_attribute *attr,
 }
 static DEVICE_ATTR_RO(fod_ui);
 
+/*
+ * DC dimming requested by the user. It takes effect with the next frame, the
+ * panel brightness changes together with the dim layer.
+ */
+static ssize_t dc_dimming_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
+{
+	struct ea8076 *ctx = dev_get_drvdata(dev);
+
+	guard(mutex)(&ctx->lock);
+
+	return sysfs_emit(buf, "%d\n", ctx->dc_dimming);
+}
+
+static ssize_t dc_dimming_store(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count)
+{
+	struct ea8076 *ctx = dev_get_drvdata(dev);
+	bool enable;
+	int ret;
+
+	ret = kstrtobool(buf, &enable);
+	if (ret)
+		return ret;
+
+	guard(mutex)(&ctx->lock);
+
+	ctx->dc_dimming = enable;
+
+	return count;
+}
+static DEVICE_ATTR_RW(dc_dimming);
+
 static struct attribute *ea8076_attrs[] = {
 	&dev_attr_hbm.attr,
 	&dev_attr_fod_ui.attr,
+	&dev_attr_dc_dimming.attr,
 	NULL
 };
 ATTRIBUTE_GROUPS(ea8076);
@@ -581,6 +728,24 @@ static const struct ea8076_dim_lut ea8076_f3m_fod_dim_lut[] = {
 	{ 2047, 0x22 },
 };
 
+static const struct ea8076_dim_lut ea8076_f2_f3m_dc_dim_lut[] = {
+	{ 0, 0xff }, { 1, 0xf2 }, { 4, 0xe6 }, { 9, 0xd9 },
+	{ 18, 0xcc }, { 29, 0xbf }, { 43, 0xb3 }, { 60, 0xa6 },
+	{ 81, 0x99 }, { 106, 0x8c }, { 132, 0x80 }, { 163, 0x73 },
+	{ 198, 0x66 }, { 237, 0x59 }, { 277, 0x4d }, { 323, 0x40 },
+	{ 373, 0x33 }, { 428, 0x26 }, { 481, 0x1a }, { 544, 0x0d },
+	{ 610, 0x00 },
+};
+
+static const struct ea8076_dim_lut ea8076_f3b_dc_dim_lut[] = {
+	{ 0, 0xff }, { 1, 0xf0 }, { 4, 0xe4 }, { 9, 0xd8 },
+	{ 18, 0xca }, { 29, 0xbe }, { 43, 0xb1 }, { 60, 0xa4 },
+	{ 81, 0x97 }, { 106, 0x8a }, { 132, 0x7e }, { 163, 0x72 },
+	{ 198, 0x65 }, { 237, 0x58 }, { 277, 0x4c }, { 323, 0x3f },
+	{ 373, 0x32 }, { 428, 0x25 }, { 481, 0x1a }, { 544, 0x0d },
+	{ 610, 0x00 },
+};
+
 static const struct ea8076_desc ea8076_f2_desc = {
 	.mode = &ea8076_f2_mode,
 	.ofc = { MCS_OFC_CTRL, 0x11, 0x55, 0xa6, 0x75, 0xa3, 0xb6, 0x85,
@@ -588,6 +753,8 @@ static const struct ea8076_desc ea8076_f2_desc = {
 	.hfp = 0x16,
 	.fod_dim_lut = ea8076_f2_fod_dim_lut,
 	.fod_dim_lut_len = ARRAY_SIZE(ea8076_f2_fod_dim_lut),
+	.dc_dim_lut = ea8076_f2_f3m_dc_dim_lut,
+	.dc_dim_lut_len = ARRAY_SIZE(ea8076_f2_f3m_dc_dim_lut),
 };
 
 static const struct ea8076_desc ea8076_f3b_desc = {
@@ -596,6 +763,8 @@ static const struct ea8076_desc ea8076_f3b_desc = {
 		 0x7a, 0x00, 0x32, 0x32 },
 	.fod_dim_lut = ea8076_f3b_fod_dim_lut,
 	.fod_dim_lut_len = ARRAY_SIZE(ea8076_f3b_fod_dim_lut),
+	.dc_dim_lut = ea8076_f3b_dc_dim_lut,
+	.dc_dim_lut_len = ARRAY_SIZE(ea8076_f3b_dc_dim_lut),
 };
 
 static const struct ea8076_desc ea8076_f3m_desc = {
@@ -604,6 +773,8 @@ static const struct ea8076_desc ea8076_f3m_desc = {
 		 0x7a, 0x00, 0x32, 0x32 },
 	.fod_dim_lut = ea8076_f3m_fod_dim_lut,
 	.fod_dim_lut_len = ARRAY_SIZE(ea8076_f3m_fod_dim_lut),
+	.dc_dim_lut = ea8076_f2_f3m_dc_dim_lut,
+	.dc_dim_lut_len = ARRAY_SIZE(ea8076_f2_f3m_dc_dim_lut),
 };
 
 static const struct of_device_id ea8076_of_match[] = {
