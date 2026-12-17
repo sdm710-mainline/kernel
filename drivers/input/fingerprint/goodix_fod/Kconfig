@@ -1,10 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
 config FINGERPRINT_GOODIX_FOD
-	tristate "Finger print card goodix fod"
-	depends on INPUT_FINGERPRINT
+	tristate "Goodix under display fingerprint sensor (msm-4.9)"
+	depends on OF && GPIOLIB && NET
 	help
-	  Say Y here to enable support for retrieving self-test reports.
+	  Support for the Goodix under display fingerprint sensor of the
+	  Xiaomi SDM710 phones. The sensor is driven by the secure world;
+	  this driver of the msm-4.9 vendor kernel provides the power, reset
+	  and interrupt handling for the vendor fingerprint HAL through
+	  /dev/goodix_fp and a netlink socket.
 
-	  If unsure, say N.
-
-	  To compile this driver as a module, choose M here.
-
+	  To compile this driver as a module, choose M here: the module will
+	  be called goodix_fod.
