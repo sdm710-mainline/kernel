@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/sound/qcom,q6cvs.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Qualcomm Core Voice Stream and Core Voice Processor (Q6CVS, Q6CVP)
+
+maintainers:
+  - Stephan Gerhold <stephan@gerhold.net>
+
+description:
+  The Core Voice Stream (stream processing, vocoder) and Core Voice
+  Processor (device processing, such as echo cancellation) APR services
+  of the Core Voice Drivers (CVD) in the Qualcomm DSP. Both are used by
+  the voice call sessions of the Multimode Voice Manager (Q6MVM).
+
+allOf:
+  - $ref: /schemas/soc/qcom/qcom,apr-services.yaml#
+
+properties:
+  compatible:
+    enum:
+      - qcom,q6cvp
+      - qcom,q6cvs
+
+required:
+  - compatible
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/soc/qcom,apr.h>
+
+    apr {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        service@a {
+            compatible = "qcom,q6cvs";
+            reg = <APR_SVC_ADSP_CVS>;
+        };
+
+        service@b {
+            compatible = "qcom,q6cvp";
+            reg = <APR_SVC_ADSP_CVP>;
+        };
+    };
