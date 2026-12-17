@@ -612,8 +612,8 @@
 		firmware-gpios = <&tlmm 43 GPIO_ACTIVE_HIGH>;
 
 		pinctrl-names = "default", "sleep";
-		pinctrl-0 = <&nfc_default>;
-		pinctrl-1 = <&nfc_sleep>;
+		pinctrl-0 = <&nfc_default &nfc_clk_req_default>;
+		pinctrl-1 = <&nfc_sleep &nfc_clk_req_default>;
 	};
 };
 
@@ -974,6 +974,15 @@
 	monitored-battery = <&battery>;
 	power-supplies = <&pm660_charger>;
 	status = "okay";
+};
+
+&pm660_gpios {
+	nfc_clk_req_default: nfc-clk-req-default-state {
+		pins = "gpio4";
+		function = "normal";
+		input-enable;
+		power-source = <1>;
+	};
 };
 
 &pm660_rradc {
