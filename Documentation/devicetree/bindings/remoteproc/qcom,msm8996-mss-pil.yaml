@@ -20,6 +20,7 @@ properties:
       - qcom,msm8996-mss-pil
       - qcom,msm8998-mss-pil
       - qcom,sdm660-mss-pil
+      - qcom,sdm670-mss-pil
       - qcom,sdm845-mss-pil
 
   reg:
@@ -67,14 +68,14 @@ properties:
     items:
       - description: CX power domain
       - description: MX power domain
-      - description: MSS power domain (only valid for qcom,sdm845-mss-pil)
+      - description: MSS power domain (only valid for qcom,sdm670-mss-pil and qcom,sdm845-mss-pil)
     minItems: 2
 
   power-domain-names:
     items:
       - const: cx
       - const: mx
-      - const: mss # only valid for qcom,sdm845-mss-pil
+      - const: mss # only valid for qcom,sdm670-mss-pil and qcom,sdm845-mss-pil
     minItems: 2
 
   pll-supply:
@@ -83,13 +84,13 @@ properties:
   resets:
     items:
       - description: AOSS restart
-      - description: PDC reset (only valid for qcom,sdm845-mss-pil)
+      - description: PDC reset (only valid for qcom,sdm670-mss-pil and qcom,sdm845-mss-pil)
     minItems: 1
 
   reset-names:
     items:
       - const: mss_restart
-      - const: pdc_reset # only valid for qcom,sdm845-mss-pil
+      - const: pdc_reset # only valid for qcom,sdm670-mss-pil and qcom,sdm845-mss-pil
     minItems: 1
 
   qcom,qmp:
@@ -279,7 +280,9 @@ allOf:
   - if:
       properties:
         compatible:
-          const: qcom,sdm845-mss-pil
+          enum:
+            - qcom,sdm670-mss-pil
+            - qcom,sdm845-mss-pil
     then:
       properties:
         power-domains:
