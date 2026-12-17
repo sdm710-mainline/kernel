@@ -200,6 +200,53 @@ struct drm_panel_follower {
 };
 
 /**
+ * enum drm_panel_dim_layer - dim layer blended by the display controller
+ * @DRM_PANEL_DIM_LAYER_NONE: no dim layer
+ * @DRM_PANEL_DIM_LAYER_TOP: dim layer above all planes, for DC dimming
+ * @DRM_PANEL_DIM_LAYER_FOD: dim layer below the plane flagged as the pressed
+ *	under display fingerprint icon, the panel switches to high brightness
+ *	mode while it is shown
+ */
+enum drm_panel_dim_layer {
+	DRM_PANEL_DIM_LAYER_NONE,
+	DRM_PANEL_DIM_LAYER_TOP,
+	DRM_PANEL_DIM_LAYER_FOD,
+};
+
+/**
+ * struct drm_panel_dim_funcs - dim layer support of a panel
+ *
+ * Downstream interface for OLED panels with an under display fingerprint
+ * sensor or DC dimming, carried over from the msm-4.9 vendor kernel. The
+ * display controller blends a black layer of the alpha the panel asks for
+ * and tells the panel before it sends a frame with that layer, so that the
+ * panel changes its brightness in the same frame.
+ */
+struct drm_panel_dim_funcs {
+	/**
+	 * @get_alpha:
+	 *
+	 * Check whether the panel wants a dim layer of the given type and of
+	 * which alpha (0 - 255). Called from the atomic check of the display
+	 * controller.
+	 *
+	 * Returns 1 and sets @alpha when the dim layer is wanted, 0 when not.
+	 */
+	int (*get_alpha)(struct drm_panel *panel,
+			 enum drm_panel_dim_layer type, u32 *alpha);
+
+	/**
+	 * @update:
+	 *
+	 * The display controller is about to send a frame with the given dim
+	 * layer, DRM_PANEL_DIM_LAYER_NONE when there is none. Called in the
+	 * commit of the frame, before it is sent to the panel.
+	 */
+	void (*update)(struct drm_panel *panel,
+		       enum drm_panel_dim_layer type, u32 alpha);
+};
+
+/**
  * struct drm_panel - DRM panel object
  */
 struct drm_panel {
@@ -227,6 +274,13 @@ struct drm_panel {
 	 * Operations that can be performed on the panel.
 	 */
 	const struct drm_panel_funcs *funcs;
+
+	/**
+	 * @dim_funcs:
+	 *
+	 * Optional dim layer support, see &struct drm_panel_dim_funcs.
+	 */
+	const struct drm_panel_dim_funcs *dim_funcs;
 
 	/**
 	 * @connector_type:
