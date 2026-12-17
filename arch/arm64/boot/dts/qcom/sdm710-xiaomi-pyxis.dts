@@ -689,7 +689,8 @@
 
 /* Camera subsystem */
 &camss {
-	vdda-phy-supply = <&vreg_l11a_1p8>;
+	vdda-phy-supply = <&vreg_l1b_0p925>;
+	vdda-pll-supply = <&vreg_l1a_1p225>;
 	status = "okay";
 
 	ports {
