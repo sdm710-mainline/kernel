@@ -11,6 +11,7 @@
 
 #include <linux/kthread.h>
 #include <drm/drm_crtc.h>
+#include <drm/drm_panel.h>
 #include "dpu_kms.h"
 #include "dpu_core_perf.h"
 
@@ -204,6 +205,10 @@ struct dpu_crtc {
  * @hw_ctls       : List of active ctl paths
  * @crc_source    : CRC source
  * @crc_frame_skip_count: Number of frames skipped before getting CRC
+ * @dim_layer: dim layer the panel asked for
+ * @dim_layer_stage: blend stage of the dim layer, DPU_STAGE_BASE if it is
+ *	not blended
+ * @dim_layer_alpha: alpha of the dim layer
  */
 struct dpu_crtc_state {
 	struct drm_crtc_state base;
@@ -225,6 +230,10 @@ struct dpu_crtc_state {
 
 	enum dpu_crtc_crc_source crc_source;
 	int crc_frame_skip_count;
+
+	enum drm_panel_dim_layer dim_layer;
+	enum dpu_stage dim_layer_stage;
+	u8 dim_layer_alpha;
 };
 
 #define to_dpu_crtc_state(x) \

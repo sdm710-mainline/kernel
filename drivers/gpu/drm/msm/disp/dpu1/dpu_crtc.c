@@ -14,10 +14,12 @@
 
 #include <drm/drm_atomic.h>
 #include <drm/drm_blend.h>
+#include <drm/drm_bridge.h>
 #include <drm/drm_crtc.h>
 #include <drm/drm_flip_work.h>
 #include <drm/drm_framebuffer.h>
 #include <drm/drm_mode.h>
+#include <drm/drm_panel.h>
 #include <drm/drm_probe_helper.h>
 #include <drm/drm_rect.h>
 #include <drm/drm_vblank.h>
@@ -321,6 +323,7 @@ static bool dpu_crtc_get_scanout_position(struct drm_crtc *crtc,
 
 static void _dpu_crtc_setup_blend_cfg(struct dpu_crtc_mixer *mixer,
 				      struct dpu_plane_state *pstate,
+				      enum dpu_stage stage,
 				      const struct msm_format *format,
 				      const struct dpu_mdss_version *mdss_ver)
 {
@@ -363,7 +366,7 @@ static void _dpu_crtc_setup_blend_cfg(struct dpu_crtc_mixer *mixer,
 		}
 	}
 
-	lm->ops.setup_blend_config(lm, pstate->stage,
+	lm->ops.setup_blend_config(lm, stage,
 				fg_alpha, bg_alpha, blend_op);
 
 	DRM_DEBUG_ATOMIC("format:%p4cc, alpha_en:%u blend_op:0x%x\n",
@@ -434,6 +437,48 @@ static void _dpu_crtc_blend_setup_pipe(struct drm_crtc *crtc,
 		mixer[lm_idx].lm_ctl->ops.update_pending_flush_sspp(mixer[lm_idx].lm_ctl, sspp_idx);
 }
 
+/*
+ * The dim layer takes a blend stage of its own, the planes from that stage up
+ * are blended one stage higher.
+ */
+static enum dpu_stage dpu_crtc_plane_stage(const struct dpu_crtc_state *cstate,
+					   enum dpu_stage stage)
+{
+	if (cstate->dim_layer_stage != DPU_STAGE_BASE &&
+	    stage >= cstate->dim_layer_stage)
+		return stage + 1;
+
+	return stage;
+}
+
+static void _dpu_crtc_setup_dim_layer(struct drm_crtc *crtc,
+				      struct dpu_crtc_mixer *mixer)
+{
+	struct dpu_crtc_state *cstate = to_dpu_crtc_state(crtc->state);
+	enum dpu_stage stage = cstate->dim_layer_stage;
+	u32 lm_idx;
+
+	if (stage == DPU_STAGE_BASE)
+		return;
+
+	for (lm_idx = 0; lm_idx < cstate->num_mixers; lm_idx++) {
+		const struct drm_rect *lm_roi = &cstate->lm_bounds[lm_idx];
+		struct dpu_hw_mixer *lm = mixer[lm_idx].hw_lm;
+
+		if (!lm->ops.setup_dim_layer)
+			continue;
+
+		lm->ops.setup_dim_layer(lm, stage, drm_rect_width(lm_roi),
+					drm_rect_height(lm_roi),
+					cstate->dim_layer_alpha);
+		mixer[lm_idx].mixer_op_mode |= BIT(stage);
+	}
+
+	DRM_DEBUG_ATOMIC("crtc %d dim layer %d stage:%d alpha:%u\n",
+			 crtc->base.id, cstate->dim_layer, stage,
+			 cstate->dim_layer_alpha);
+}
+
 static void _dpu_crtc_blend_setup_mixer(struct drm_crtc *crtc,
 	struct dpu_crtc *dpu_crtc, struct dpu_crtc_mixer *mixer,
 	struct dpu_hw_stage_cfg *stage_cfg)
@@ -446,6 +491,7 @@ static void _dpu_crtc_blend_setup_mixer(struct drm_crtc *crtc,
 	const struct msm_format *format;
 	struct dpu_hw_ctl *ctl = mixer->lm_ctl;
 	u32 lm_idx, stage, i, pipe_idx, head_pipe_in_stage, lms_in_pair;
+	enum dpu_stage blend_stage;
 	bool bg_alpha_enable = false;
 	DECLARE_BITMAP(active_fetch, SSPP_MAX);
 	DECLARE_BITMAP(active_pipes, SSPP_MAX);
@@ -468,6 +514,8 @@ static void _dpu_crtc_blend_setup_mixer(struct drm_crtc *crtc,
 		if (pstate->stage == DPU_STAGE_BASE && format->alpha_enable)
 			bg_alpha_enable = true;
 
+		blend_stage = dpu_crtc_plane_stage(cstate, pstate->stage);
+
 		/* loop pipe per mixer pair with config in stage structure */
 		for (stage = 0; stage < STAGES_PER_PLANE; stage++) {
 			head_pipe_in_stage = stage * PIPES_PER_STAGE;
@@ -482,7 +530,7 @@ static void _dpu_crtc_blend_setup_mixer(struct drm_crtc *crtc,
 				_dpu_crtc_blend_setup_pipe(crtc, plane,
 							   &mixer[head_pipe_in_stage],
 							   lms_in_pair,
-							   pstate->stage,
+							   blend_stage,
 							   format, fb ? fb->modifier : 0,
 							   &pstate->pipe[pipe_idx], i,
 							   &stage_cfg[stage]);
@@ -491,16 +539,19 @@ static void _dpu_crtc_blend_setup_mixer(struct drm_crtc *crtc,
 
 		/* blend config update */
 		for (lm_idx = 0; lm_idx < cstate->num_mixers; lm_idx++) {
-			_dpu_crtc_setup_blend_cfg(mixer + lm_idx, pstate, format,
+			_dpu_crtc_setup_blend_cfg(mixer + lm_idx, pstate,
+						  blend_stage, format,
 						  ctl->mdss_ver);
 
 			if (bg_alpha_enable && !format->alpha_enable)
 				mixer[lm_idx].mixer_op_mode = 0;
 			else
 				mixer[lm_idx].mixer_op_mode |=
-						1 << pstate->stage;
+						1 << blend_stage;
 		}
 	}
+
+	_dpu_crtc_setup_dim_layer(crtc, mixer);
 
 	if (ctl->ops.set_active_fetch_pipes)
 		ctl->ops.set_active_fetch_pipes(ctl, active_fetch);
@@ -540,6 +591,8 @@ static void _dpu_crtc_blend_setup(struct drm_crtc *crtc)
 
 		if (mixer[i].hw_lm->ops.clear_all_blendstages)
 			mixer[i].hw_lm->ops.clear_all_blendstages(mixer[i].hw_lm);
+		if (mixer[i].hw_lm->ops.clear_dim_layer)
+			mixer[i].hw_lm->ops.clear_dim_layer(mixer[i].hw_lm);
 	}
 
 	/* initialize stage cfg */
@@ -1076,6 +1129,123 @@ static int dpu_crtc_kickoff_clone_mode(struct drm_crtc *crtc)
 	return 0;
 }
 
+/* Panel of the CRTC that supports dim layers, with a reference held */
+static struct drm_panel *dpu_crtc_get_dim_panel(struct drm_crtc *crtc,
+						u32 encoder_mask)
+{
+	struct drm_encoder *encoder;
+
+	drm_for_each_encoder_mask(encoder, crtc->dev, encoder_mask) {
+		struct drm_bridge *bridge __free(drm_bridge_put) =
+			drm_bridge_chain_get_last_bridge(encoder);
+		struct drm_panel *panel;
+
+		if (!bridge || !drm_bridge_is_panel(bridge))
+			continue;
+
+		panel = of_drm_find_panel(bridge->of_node);
+		if (IS_ERR(panel))
+			continue;
+
+		if (panel->dim_funcs)
+			return panel;
+
+		drm_panel_put(panel);
+	}
+
+	return NULL;
+}
+
+/*
+ * Ask the panel whether it wants a dim layer: below the plane of the pressed
+ * under display fingerprint icon, or above all planes.
+ */
+static void dpu_crtc_dim_layer_check(struct drm_crtc *crtc,
+				     struct drm_crtc_state *crtc_state)
+{
+	struct dpu_crtc_state *cstate = to_dpu_crtc_state(crtc_state);
+	struct dpu_kms *dpu_kms = _dpu_crtc_get_kms(crtc);
+	enum dpu_stage top = DPU_STAGE_BASE, fod = DPU_STAGE_BASE;
+	enum drm_panel_dim_layer type = DRM_PANEL_DIM_LAYER_NONE;
+	enum dpu_stage stage = DPU_STAGE_BASE;
+	const struct drm_plane_state *pstate;
+	struct drm_plane *plane;
+	struct drm_panel *panel;
+	u32 alpha = 0;
+	int rc = 0;
+
+	cstate->dim_layer = DRM_PANEL_DIM_LAYER_NONE;
+	cstate->dim_layer_stage = DPU_STAGE_BASE;
+	cstate->dim_layer_alpha = 0;
+
+	panel = dpu_crtc_get_dim_panel(crtc, crtc_state->encoder_mask);
+	if (!panel)
+		return;
+
+	drm_atomic_crtc_state_for_each_plane_state(plane, pstate, crtc_state) {
+		const struct dpu_plane_state *dpu_pstate =
+			to_dpu_plane_state(pstate);
+
+		if (!pstate->visible)
+			continue;
+
+		top = max(top, dpu_pstate->stage);
+		if (dpu_pstate->fod &&
+		    (fod == DPU_STAGE_BASE || dpu_pstate->stage < fod))
+			fod = dpu_pstate->stage;
+	}
+
+	/* Dim the planes below the fingerprint icon */
+	if (fod != DPU_STAGE_BASE) {
+		type = DRM_PANEL_DIM_LAYER_FOD;
+		stage = fod;
+		rc = panel->dim_funcs->get_alpha(panel, type, &alpha);
+	}
+
+	/* Otherwise dim all planes, if the panel wants it */
+	if (rc <= 0) {
+		type = DRM_PANEL_DIM_LAYER_TOP;
+		stage = top + 1;
+		rc = panel->dim_funcs->get_alpha(panel, type, &alpha);
+	}
+
+	drm_panel_put(panel);
+
+	if (rc <= 0)
+		return;
+
+	cstate->dim_layer = type;
+	cstate->dim_layer_alpha = min(alpha, 0xffU);
+
+	/*
+	 * The dim layer moves the planes above it one stage up. Without a free
+	 * stage the panel is still told about the dim layer: it has to change
+	 * its brightness for the fingerprint sensor anyway.
+	 */
+	if (top + 1 >= dpu_kms->catalog->caps->max_mixer_blendstages) {
+		DRM_DEBUG_ATOMIC("crtc%d: no free blend stage for the dim layer\n",
+				 crtc->base.id);
+		return;
+	}
+
+	cstate->dim_layer_stage = stage;
+}
+
+/* Let the panel know about the dim layer of the frame that is sent next */
+static void dpu_crtc_dim_layer_update(struct drm_crtc *crtc)
+{
+	struct dpu_crtc_state *cstate = to_dpu_crtc_state(crtc->state);
+	struct drm_panel *panel;
+
+	panel = dpu_crtc_get_dim_panel(crtc, crtc->state->encoder_mask);
+	if (!panel)
+		return;
+
+	panel->dim_funcs->update(panel, cstate->dim_layer,
+				 cstate->dim_layer_alpha);
+	drm_panel_put(panel);
+}
+
 /**
  * dpu_crtc_commit_kickoff - trigger kickoff of the commit for this crtc
  * @crtc: Pointer to drm crtc object
@@ -1116,6 +1286,12 @@ void dpu_crtc_commit_kickoff(struct drm_crtc *crtc)
 		drm_for_each_encoder_mask(encoder, crtc->dev,
 				crtc->state->encoder_mask)
 			dpu_encoder_prepare_for_kickoff(encoder);
+
+		/*
+		 * The previous frame has been sent, let the panel change its
+		 * brightness for the dim layer of this one.
+		 */
+		dpu_crtc_dim_layer_update(crtc);
 
 		dpu_vbif_clear_errors(dpu_kms);
 
@@ -1583,6 +1759,8 @@ static int dpu_crtc_atomic_check(struct drm_crtc *crtc,
 
 		dpu_pstate->needs_dirtyfb = needs_dirtyfb;
 	}
+
+	dpu_crtc_dim_layer_check(crtc, crtc_state);
 
 	atomic_inc(&_dpu_crtc_get_kms(crtc)->bandwidth_ref);
 
