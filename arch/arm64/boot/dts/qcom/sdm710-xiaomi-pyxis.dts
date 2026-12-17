@@ -262,8 +262,15 @@
 
 	battery: battery {
 		compatible = "simple-battery";
-		voltage-min-design-microvolt = <3312000>;
+
+		charge-full-design-microamp-hours = <4030000>;
+		voltage-min-design-microvolt = <3400000>;
 		voltage-max-design-microvolt = <4400000>;
+		constant-charge-voltage-max-microvolt = <4400000>;
+		constant-charge-current-max-microamp = <3000000>;
+		charge-term-current-microamp = <200000>;
+		alert-celsius = <15 45>;
+		operating-range-celsius = <0 59>;
 	};
 
 	/* Regulators */
@@ -972,6 +979,9 @@
 &pm660_fg {
 	monitored-battery = <&battery>;
 	power-supplies = <&pm660_charger>;
+
+	qcom,battery-thermal-coefficients = [d2 50 ff];
+
 	status = "okay";
 };
 
