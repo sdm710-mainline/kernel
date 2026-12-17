@@ -18,6 +18,13 @@ properties:
     enum:
       - qcom,q6core
 
+  qcom,acdb-name:
+    $ref: /schemas/types.yaml#/definitions/string
+    description:
+      Firmware path of the global Audio Calibration DataBase (ACDB) file
+      (Global_cal.acdb). The custom topologies stored in it are registered
+      with the DSP, so that the voice and audio sessions can use them.
+
 required:
   - compatible
 
