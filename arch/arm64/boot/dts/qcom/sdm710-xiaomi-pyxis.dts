@@ -30,6 +30,7 @@
 /delete-node/ &ipa_fw_mem;
 /delete-node/ &ipa_gsi_mem;
 /delete-node/ &gpu_mem;
+/delete-node/ &qseecom_mem;
 /delete-node/ &rmtfs_mem;
 
 / {
@@ -113,6 +114,19 @@
 		fb_mem: framebuffer@9c000000 {
 			reg = <0 0x9c000000 0 0x2300000>;
 			no-map;
+		};
+
+		/*
+		 * Memory shared with the TEE. The vendor kernel used this region
+		 * as its QSEECOM ION heap; here it is a CMA region which is also
+		 * exported as the "qseecom" dma-buf heap, named after this node,
+		 * for the vendor TEE client libraries.
+		 */
+		qseecom_mem: qseecom {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0 0x9e400000 0 0x1400000>;
+			size = <0 0x1400000>;
+			reusable;
 		};
 
 		// UART isn't accessible
@@ -310,6 +324,22 @@
 		charge-term-current-microamp = <200000>;
 		alert-celsius = <15 45>;
 		operating-range-celsius = <0 59>;
+	};
+
+	qseecom@86d00000 {
+		compatible = "qcom,qseecom";
+		reg = <0 0x86d00000 0 0x3e00000>;
+		reg-names = "secapp-region";
+		memory-region = <&qseecom_mem>;
+
+		qcom,hlos-num-ce-hw-instances = <1>;
+		qcom,hlos-ce-hw-instance = <0>;
+		qcom,qsee-ce-hw-instance = <0>;
+		qcom,disk-encrypt-pipe-pair = <2>;
+		qcom,no-clock-support;
+		qcom,appsbl-qseecom-support;
+		qcom,qsee-reentrancy-support = <2>;
+		qcom,ce-opp-freq = <171430000>;
 	};
 
 	/* Regulators */
