@@ -446,6 +446,16 @@ config UID_SYS_STATS
 	  Per UID based io statistics exported to /proc/uid_io
 	  Per UID based procstat control in /proc/uid_procstat
 
+config QSEECOM
+	bool "QTI Secure Execution Communicator driver (msm-4.9)"
+	depends on QCOM_SCM && DMA_SHARED_BUFFER && OF
+	select QCOM_SCM_COMPAT
+	help
+	  Provides the communication interface between userspace and the
+	  QTI Secure Execution Environment (QSEE) used by the vendor TEE
+	  clients (keymaster, gatekeeper, fingerprint, DRM). This is the
+	  driver of the msm-4.9 vendor kernel, adapted to this kernel.
+
 config OPEN_DICE
 	tristate "Open Profile for DICE driver"
 	depends on OF_RESERVED_MEM
