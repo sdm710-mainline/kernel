@@ -259,11 +259,6 @@
 		};
 	};
 
-	extcon_usb: extcon-usb {
-		compatible = "linux,extcon-usb-gpio";
-		id-gpios = <&tlmm 38 GPIO_ACTIVE_HIGH>;
-	};
-
 	battery: battery {
 		compatible = "simple-battery";
 		voltage-min-design-microvolt = <3312000>;
@@ -1315,7 +1310,6 @@
 
 &usb_1_dwc3 {
 	dr_mode = "peripheral";
-	extcon = <&extcon_usb>;
 	phys = <&usb_1_hsphy>;
 	phy-names = "usb2-phy";
 	maximum-speed = "high-speed";
