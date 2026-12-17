@@ -10,11 +10,15 @@
  */
 
 #include <linux/backlight.h>
+#include <linux/cleanup.h>
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
+#include <linux/math.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/regulator/consumer.h>
+#include <linux/sysfs.h>
 
 #include <video/mipi_display.h>
 
@@ -33,7 +37,23 @@
 #define MCS_PASSWD1		0xf0
 #define MCS_PASSWD2		0xfc
 
+/* Write Control Display (53h) bits */
+#define EA8076_WRCTRLD_BCTRL	BIT(5)
+#define EA8076_WRCTRLD_HBM	(BIT(7) | BIT(6))
+
 #define EA8076_MAX_BRIGHTNESS	2047
+
+/*
+ * Alpha of the black dim layer that compensates a brighter panel: with the
+ * alpha of a brightness level, the screen looks like it does at that level
+ * while the panel runs brighter, in high brightness mode for the fingerprint
+ * sensor. The values come from the vendor device tree, the brightness levels
+ * are ascending.
+ */
+struct ea8076_dim_lut {
+	u16 brightness;
+	u8 alpha;
+};
 
 struct ea8076_desc {
 	const struct drm_display_mode *mode;
@@ -41,6 +61,9 @@ struct ea8076_desc {
 	u8 ofc[12];
 	/* DDIC internal horizontal front porch, 0 keeps the default */
 	u8 hfp;
+	/* Dim layer while the fingerprint sensor needs high brightness mode */
+	const struct ea8076_dim_lut *fod_dim_lut;
+	unsigned int fod_dim_lut_len;
 };
 
 struct ea8076 {
@@ -49,6 +72,13 @@ struct ea8076 {
 	struct gpio_desc *reset_gpio;
 	struct regulator_bulk_data *supplies;
 	const struct ea8076_desc *desc;
+
+	/* Protects the panel commands and the state below */
+	struct mutex lock;
+	/* High brightness mode requested by the user */
+	bool hbm;
+	/* Dim layer of the last frame sent */
+	enum drm_panel_dim_layer dim_layer;
 };
 
 /* The vendor kernel votes 62 mA on both rails while the panel is on */
@@ -60,6 +90,51 @@ static const struct regulator_bulk_data ea8076_supplies[] = {
 static inline struct ea8076 *to_ea8076(struct drm_panel *panel)
 {
 	return container_of(panel, struct ea8076, panel);
+}
+
+static int ea8076_interpolate(int x, int xa, int xb, int ya, int yb)
+{
+	return ya + mult_frac(x - xa, yb - ya, xb - xa);
+}
+
+static u8 ea8076_brightness_to_alpha(const struct ea8076_dim_lut *lut,
+				     unsigned int len, u16 brightness)
+{
+	unsigned int i;
+
+	for (i = 0; i < len; i++)
+		if (lut[i].brightness >= brightness)
+			break;
+
+	if (!i)
+		return lut[0].alpha;
+	if (i == len)
+		return lut[len - 1].alpha;
+
+	return ea8076_interpolate(brightness,
+				  lut[i - 1].brightness, lut[i].brightness,
+				  lut[i - 1].alpha, lut[i].alpha);
+}
+
+/* Brightness level requested by the user, also while the panel is off */
+static u16 ea8076_brightness(struct ea8076 *ctx)
+{
+	return READ_ONCE(ctx->panel.backlight->props.brightness);
+}
+
+static int ea8076_write_hbm(struct ea8076 *ctx, bool enable)
+{
+	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
+	u8 ctrl = EA8076_WRCTRLD_BCTRL;
+
+	if (enable)
+		ctrl |= EA8076_WRCTRLD_HBM;
+
+	mipi_dsi_dcs_write_var_seq_multi(&dsi_ctx,
+					 MIPI_DCS_WRITE_CONTROL_DISPLAY, ctrl);
+	mipi_dsi_msleep(&dsi_ctx, 16);
+
+	return dsi_ctx.accum_err;
 }
 
 static void ea8076_reset(struct ea8076 *ctx)
@@ -183,17 +258,31 @@ static int ea8076_prepare(struct drm_panel *panel)
 		return ret;
 	}
 
+	scoped_guard(mutex, &ctx->lock) {
+		if (ctx->hbm)
+			ea8076_write_hbm(ctx, true);
+	}
+
 	return 0;
 }
 
 static int ea8076_unprepare(struct drm_panel *panel)
 {
 	struct ea8076 *ctx = to_ea8076(panel);
+	bool fod_ui;
 
 	ea8076_off(ctx);
 
 	gpiod_set_value_cansleep(ctx->reset_gpio, 1);
 	ea8076_power_off(ctx);
+
+	scoped_guard(mutex, &ctx->lock) {
+		fod_ui = ctx->dim_layer == DRM_PANEL_DIM_LAYER_FOD;
+		ctx->dim_layer = DRM_PANEL_DIM_LAYER_NONE;
+	}
+
+	if (fod_ui)
+		sysfs_notify(&ctx->dsi->dev.kobj, NULL, "fod_ui");
 
 	return 0;
 }
@@ -212,12 +301,74 @@ static const struct drm_panel_funcs ea8076_panel_funcs = {
 	.get_modes = ea8076_get_modes,
 };
 
+static int ea8076_dim_get_alpha(struct drm_panel *panel,
+				enum drm_panel_dim_layer type, u32 *alpha)
+{
+	struct ea8076 *ctx = to_ea8076(panel);
+	const struct ea8076_desc *desc = ctx->desc;
+
+	guard(mutex)(&ctx->lock);
+
+	switch (type) {
+	case DRM_PANEL_DIM_LAYER_FOD:
+		/*
+		 * Always wanted while the fingerprint icon is pressed, even
+		 * without dimming when the user enabled HBM already.
+		 */
+		if (ctx->hbm)
+			*alpha = 0;
+		else
+			*alpha = ea8076_brightness_to_alpha(desc->fod_dim_lut,
+							    desc->fod_dim_lut_len,
+							    ea8076_brightness(ctx));
+		return 1;
+	default:
+		return 0;
+	}
+}
+
+static void ea8076_dim_update(struct drm_panel *panel,
+			      enum drm_panel_dim_layer type, u32 alpha)
+{
+	struct ea8076 *ctx = to_ea8076(panel);
+	bool fod_ui = false;
+
+	scoped_guard(mutex, &ctx->lock) {
+		if (type == ctx->dim_layer || !ctx->panel.prepared)
+			break;
+
+		/* The fingerprint sensor needs the high brightness mode */
+		if (type == DRM_PANEL_DIM_LAYER_FOD) {
+			if (!ctx->hbm)
+				ea8076_write_hbm(ctx, true);
+			fod_ui = true;
+		} else if (ctx->dim_layer == DRM_PANEL_DIM_LAYER_FOD) {
+			if (!ctx->hbm)
+				ea8076_write_hbm(ctx, false);
+			fod_ui = true;
+		}
+
+		ctx->dim_layer = type;
+	}
+
+	/* Tell the fingerprint HAL that the frame with HBM is on its way */
+	if (fod_ui)
+		sysfs_notify(&ctx->dsi->dev.kobj, NULL, "fod_ui");
+}
+
+static const struct drm_panel_dim_funcs ea8076_dim_funcs = {
+	.get_alpha = ea8076_dim_get_alpha,
+	.update = ea8076_dim_update,
+};
+
 static int ea8076_bl_update_status(struct backlight_device *bl)
 {
 	struct ea8076 *ctx = bl_get_data(bl);
 	struct mipi_dsi_device *dsi = ctx->dsi;
 	u16 brightness = backlight_get_brightness(bl);
 	int ret;
+
+	guard(mutex)(&ctx->lock);
 
 	/* The DSI link is down while the panel is off */
 	if (!ctx->panel.prepared)
@@ -251,6 +402,71 @@ static struct backlight_device *ea8076_create_backlight(struct ea8076 *ctx)
 					      &ea8076_bl_ops, &props);
 }
 
+/*
+ * High brightness mode requested by the user, e.g. for sunlight readability.
+ * While the fingerprint dim layer is shown the panel is in HBM anyway.
+ */
+static ssize_t hbm_show(struct device *dev, struct device_attribute *attr,
+			char *buf)
+{
+	struct ea8076 *ctx = dev_get_drvdata(dev);
+
+	guard(mutex)(&ctx->lock);
+
+	return sysfs_emit(buf, "%d\n", ctx->hbm);
+}
+
+static ssize_t hbm_store(struct device *dev, struct device_attribute *attr,
+			 const char *buf, size_t count)
+{
+	struct ea8076 *ctx = dev_get_drvdata(dev);
+	bool enable;
+	int ret;
+
+	ret = kstrtobool(buf, &enable);
+	if (ret)
+		return ret;
+
+	guard(mutex)(&ctx->lock);
+
+	if (ctx->hbm == enable)
+		return count;
+
+	ctx->hbm = enable;
+
+	if (ctx->panel.prepared && ctx->dim_layer != DRM_PANEL_DIM_LAYER_FOD) {
+		ret = ea8076_write_hbm(ctx, enable);
+		if (ret)
+			return ret;
+	}
+
+	return count;
+}
+static DEVICE_ATTR_RW(hbm);
+
+/*
+ * Whether the frames are sent with the fingerprint dim layer and in HBM,
+ * pollable: the fingerprint HAL waits for it before it captures the finger.
+ */
+static ssize_t fod_ui_show(struct device *dev, struct device_attribute *attr,
+			   char *buf)
+{
+	struct ea8076 *ctx = dev_get_drvdata(dev);
+
+	guard(mutex)(&ctx->lock);
+
+	return sysfs_emit(buf, "%d\n",
+			  ctx->dim_layer == DRM_PANEL_DIM_LAYER_FOD);
+}
+static DEVICE_ATTR_RO(fod_ui);
+
+static struct attribute *ea8076_attrs[] = {
+	&dev_attr_hbm.attr,
+	&dev_attr_fod_ui.attr,
+	NULL
+};
+ATTRIBUTE_GROUPS(ea8076);
+
 static int ea8076_probe(struct mipi_dsi_device *dsi)
 {
 	struct device *dev = &dsi->dev;
@@ -265,6 +481,10 @@ static int ea8076_probe(struct mipi_dsi_device *dsi)
 	ctx->desc = of_device_get_match_data(dev);
 	if (!ctx->desc)
 		return -ENODEV;
+
+	ret = devm_mutex_init(dev, &ctx->lock);
+	if (ret)
+		return ret;
 
 	ret = devm_regulator_bulk_get_const(dev, ARRAY_SIZE(ea8076_supplies),
 					    ea8076_supplies, &ctx->supplies);
@@ -288,6 +508,7 @@ static int ea8076_probe(struct mipi_dsi_device *dsi)
 	dsi->mode_flags = MIPI_DSI_CLOCK_NON_CONTINUOUS | MIPI_DSI_MODE_LPM;
 
 	ctx->panel.prepare_prev_first = true;
+	ctx->panel.dim_funcs = &ea8076_dim_funcs;
 
 	ctx->panel.backlight = ea8076_create_backlight(ctx);
 	if (IS_ERR(ctx->panel.backlight))
@@ -333,23 +554,62 @@ static const struct drm_display_mode ea8076_f2_mode = EA8076_MODE(63, 138);
 /* 6.39" panel of the Mi 9 Lite / CC9 and the Mi CC9 Meitu */
 static const struct drm_display_mode ea8076_f3_mode = EA8076_MODE(69, 147);
 
+static const struct ea8076_dim_lut ea8076_f2_fod_dim_lut[] = {
+	{ 0, 0xff }, { 4, 0xeb }, { 8, 0xea }, { 12, 0xe9 },
+	{ 13, 0xe8 }, { 20, 0xe5 }, { 24, 0xe3 }, { 30, 0xe0 },
+	{ 68, 0xd0 }, { 133, 0xc0 }, { 218, 0xb0 }, { 328, 0xa0 },
+	{ 486, 0x90 }, { 642, 0x80 }, { 832, 0x70 }, { 1043, 0x60 },
+	{ 1267, 0x50 }, { 1500, 0x40 }, { 1770, 0x30 }, { 2000, 0x24 },
+	{ 2047, 0x21 },
+};
+
+static const struct ea8076_dim_lut ea8076_f3b_fod_dim_lut[] = {
+	{ 0, 0xff }, { 3, 0xf3 }, { 13, 0xe8 }, { 31, 0xdd },
+	{ 58, 0xd2 }, { 96, 0xc6 }, { 143, 0xbb }, { 200, 0xb0 },
+	{ 269, 0xa5 }, { 348, 0x9a }, { 439, 0x8f }, { 551, 0x83 },
+	{ 667, 0x78 }, { 794, 0x6e }, { 934, 0x63 }, { 1086, 0x58 },
+	{ 1250, 0x4d }, { 1427, 0x42 }, { 1618, 0x37 }, { 1821, 0x2c },
+	{ 2047, 0x21 },
+};
+
+static const struct ea8076_dim_lut ea8076_f3m_fod_dim_lut[] = {
+	{ 0, 0xff }, { 3, 0xf4 }, { 13, 0xe9 }, { 31, 0xde },
+	{ 58, 0xd3 }, { 96, 0xc8 }, { 143, 0xbd }, { 200, 0xb2 },
+	{ 269, 0xa7 }, { 348, 0x9c }, { 439, 0x91 }, { 551, 0x85 },
+	{ 667, 0x7a }, { 794, 0x6f }, { 934, 0x64 }, { 1086, 0x59 },
+	{ 1250, 0x4e }, { 1427, 0x43 }, { 1618, 0x38 }, { 1821, 0x2d },
+	{ 2047, 0x22 },
+};
+
 static const struct ea8076_desc ea8076_f2_desc = {
 	.mode = &ea8076_f2_mode,
 	.ofc = { MCS_OFC_CTRL, 0x11, 0x55, 0xa6, 0x75, 0xa3, 0xb6, 0x85,
 		 0x7a, 0x00, 0x1a, 0xb8 },
 	.hfp = 0x16,
+	.fod_dim_lut = ea8076_f2_fod_dim_lut,
+	.fod_dim_lut_len = ARRAY_SIZE(ea8076_f2_fod_dim_lut),
 };
 
-static const struct ea8076_desc ea8076_f3_desc = {
+static const struct ea8076_desc ea8076_f3b_desc = {
 	.mode = &ea8076_f3_mode,
 	.ofc = { MCS_OFC_CTRL, 0x11, 0x75, 0xa6, 0x75, 0xa3, 0xb6, 0x85,
 		 0x7a, 0x00, 0x32, 0x32 },
+	.fod_dim_lut = ea8076_f3b_fod_dim_lut,
+	.fod_dim_lut_len = ARRAY_SIZE(ea8076_f3b_fod_dim_lut),
+};
+
+static const struct ea8076_desc ea8076_f3m_desc = {
+	.mode = &ea8076_f3_mode,
+	.ofc = { MCS_OFC_CTRL, 0x11, 0x75, 0xa6, 0x75, 0xa3, 0xb6, 0x85,
+		 0x7a, 0x00, 0x32, 0x32 },
+	.fod_dim_lut = ea8076_f3m_fod_dim_lut,
+	.fod_dim_lut_len = ARRAY_SIZE(ea8076_f3m_fod_dim_lut),
 };
 
 static const struct of_device_id ea8076_of_match[] = {
 	{ .compatible = "samsung,ea8076-f2", .data = &ea8076_f2_desc },
-	{ .compatible = "samsung,ea8076-f3b", .data = &ea8076_f3_desc },
-	{ .compatible = "samsung,ea8076-f3m", .data = &ea8076_f3_desc },
+	{ .compatible = "samsung,ea8076-f3b", .data = &ea8076_f3b_desc },
+	{ .compatible = "samsung,ea8076-f3m", .data = &ea8076_f3m_desc },
 	{ /* sentinel */ }
 };
 MODULE_DEVICE_TABLE(of, ea8076_of_match);
@@ -360,6 +620,7 @@ static struct mipi_dsi_driver ea8076_driver = {
 	.driver = {
 		.name = "panel-samsung-ea8076",
 		.of_match_table = ea8076_of_match,
+		.dev_groups = ea8076_groups,
 	},
 };
 module_mipi_dsi_driver(ea8076_driver);
