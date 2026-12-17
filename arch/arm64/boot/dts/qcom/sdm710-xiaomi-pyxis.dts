@@ -1052,7 +1052,7 @@
 	reset-gpios = <&tlmm 150 GPIO_ACTIVE_LOW>;
 
 	vcc-supply = <&vreg_l4b_2p95>;
-	vccq2-supply = <&vreg_l8b_3p3>;
+	vccq2-supply = <&vreg_l8a_1p8>;
 };
 
 /* Storage: MicroSD slot */
