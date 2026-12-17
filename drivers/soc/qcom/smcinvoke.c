@@ -21,6 +21,7 @@
 #include <linux/anon_inodes.h>
 #include <linux/smcinvoke.h>
 #include <linux/cdev.h>
+#include <linux/overflow.h>
 #include <linux/uaccess.h>
 
 #include <soc/qcom/scm.h>
@@ -77,17 +78,10 @@ struct smcinvoke_tzobj_context {
 
 static dev_t smcinvoke_device_no;
 struct cdev smcinvoke_cdev;
-struct class *driver_class;
-struct device *class_dev;
+static struct class *driver_class;
+static struct device *class_dev;
 
-/*
- * size_add saturates at SIZE_MAX. If integer overflow is detected,
- * this function would return SIZE_MAX otherwise normal a+b is returned.
- */
-static inline size_t size_add(size_t a, size_t b)
-{
-	return (b > (SIZE_MAX - a)) ? SIZE_MAX : a + b;
-}
+/* size_add() from <linux/overflow.h> saturates at SIZE_MAX */
 
 /*
  * pad_size is used along with size_align to define a buffer overflow
@@ -200,8 +194,10 @@ static int prepare_send_scm_msg(const uint8_t *in_buf, size_t in_buf_len,
 	desc.args[2] = (uint64_t)virt_to_phys(out_buf);
 	desc.args[3] = outbuf_flush_size;
 
-	dmac_flush_range(in_buf, in_buf + inbuf_flush_size);
-	dmac_flush_range(out_buf, out_buf + outbuf_flush_size);
+	dcache_clean_inval_poc((unsigned long)in_buf,
+			       (unsigned long)in_buf + inbuf_flush_size);
+	dcache_clean_inval_poc((unsigned long)out_buf,
+			       (unsigned long)out_buf + outbuf_flush_size);
 
 	ret = scm_call2(SMCINVOKE_TZ_CMD, &desc);
 
@@ -216,8 +212,10 @@ static int prepare_send_scm_msg(const uint8_t *in_buf, size_t in_buf_len,
 						ret, (int)desc.ret[0],
 				(int)desc.ret[1], (int)desc.ret[2]);
 
-	dmac_inv_range(in_buf, in_buf + inbuf_flush_size);
-	dmac_inv_range(out_buf, out_buf + outbuf_flush_size);
+	dcache_inval_poc((unsigned long)in_buf,
+			 (unsigned long)in_buf + inbuf_flush_size);
+	dcache_inval_poc((unsigned long)out_buf,
+			 (unsigned long)out_buf + outbuf_flush_size);
 	return ret;
 }
 
@@ -524,7 +522,7 @@ static int __init smcinvoke_init(void)
 		pr_err("chrdev_region failed %d for %s\n", rc, SMCINVOKE_DEV);
 		return rc;
 	}
-	driver_class = class_create(THIS_MODULE, SMCINVOKE_DEV);
+	driver_class = class_create(SMCINVOKE_DEV);
 	if (IS_ERR(driver_class)) {
 		rc = -ENOMEM;
 		pr_err("class_create failed %d\n", rc);

@@ -171,6 +171,16 @@ config QCOM_SCM_COMPAT
 	  the qcom_scm driver, for the QSEECOM and SMCInvoke drivers carried
 	  over from the vendor kernel.
 
+config QCOM_SMCINVOKE
+	bool "Secure QSEE Support (msm-4.9 SMCInvoke)"
+	depends on QSEECOM
+	help
+	  Enable the SMCInvoke driver which provides capability based secure
+	  communication between the QTI Secure Execution Environment (QSEE)
+	  and the high level OS. It is used by the vendor DRM (Widevine L1)
+	  and trusted application loader clients. This is the driver of the
+	  msm-4.9 vendor kernel, adapted to this kernel.
+
 config QCOM_SMEM
 	tristate "Qualcomm Shared Memory Manager (SMEM)"
 	depends on HWSPINLOCK
