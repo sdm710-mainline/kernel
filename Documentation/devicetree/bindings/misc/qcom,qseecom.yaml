@@ -1,0 +1,93 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/misc/qcom,qseecom.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Qualcomm Secure Execution Environment Communicator (msm-4.9)
+
+maintainers:
+  - Ivan Vecera <ivan@cera.cz>
+
+description:
+  The QSEECOM driver of the msm-4.9 vendor kernel, carried over to provide
+  the interface the vendor TEE clients (keymaster, gatekeeper, fingerprint,
+  DRM) use to load and talk to trusted applications. This binding only
+  exists in the downstream SDM710 kernel.
+
+properties:
+  compatible:
+    const: qcom,qseecom
+
+  reg:
+    maxItems: 1
+    description: Region reserved by the secure world for trusted applications
+
+  reg-names:
+    items:
+      - const: secapp-region
+
+  memory-region:
+    maxItems: 1
+    description: Memory used for buffers shared with the secure world
+
+  qcom,hlos-num-ce-hw-instances:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Number of crypto engine instances used by the HLOS
+
+  qcom,hlos-ce-hw-instance:
+    $ref: /schemas/types.yaml#/definitions/uint32-array
+    description: Crypto engine instances used by the HLOS
+
+  qcom,qsee-ce-hw-instance:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Crypto engine instance used by the QSEE
+
+  qcom,disk-encrypt-pipe-pair:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Crypto engine pipe pair used for disk encryption
+
+  qcom,file-encrypt-pipe-pair:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Crypto engine pipe pair used for file encryption
+
+  qcom,no-clock-support:
+    type: boolean
+    description: The crypto engine clocks are managed by the secure world
+
+  qcom,appsbl-qseecom-support:
+    type: boolean
+    description: The bootloader already notified the secure world about the
+      application region and loaded the common library
+
+  qcom,qsee-reentrancy-support:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Reentrancy level supported by the QSEE
+
+  qcom,ce-opp-freq:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Crypto engine operating frequency in Hz
+
+required:
+  - compatible
+  - reg
+  - reg-names
+  - memory-region
+
+additionalProperties: false
+
+examples:
+  - |
+    qseecom@86d00000 {
+        compatible = "qcom,qseecom";
+        reg = <0x86d00000 0x3e00000>;
+        reg-names = "secapp-region";
+        memory-region = <&qseecom_mem>;
+        qcom,hlos-num-ce-hw-instances = <1>;
+        qcom,hlos-ce-hw-instance = <0>;
+        qcom,qsee-ce-hw-instance = <0>;
+        qcom,no-clock-support;
+        qcom,appsbl-qseecom-support;
+        qcom,qsee-reentrancy-support = <2>;
+        qcom,ce-opp-freq = <171430000>;
+    };
