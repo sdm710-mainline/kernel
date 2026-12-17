@@ -163,6 +163,14 @@ config QCOM_RPMH
 	  of hardware components aggregate requests for these resources and
 	  help apply the aggregated state on the resource.
 
+config QCOM_SCM_COMPAT
+	tristate
+	depends on QCOM_SCM
+	help
+	  msm-4.9 compatible SCM interface (scm_call2() and friends) on top of
+	  the qcom_scm driver, for the QSEECOM and SMCInvoke drivers carried
+	  over from the vendor kernel.
+
 config QCOM_SMEM
 	tristate "Qualcomm Shared Memory Manager (SMEM)"
 	depends on HWSPINLOCK
