@@ -426,6 +426,11 @@ static inline bool adreno_has_rgmu(const struct adreno_gpu *gpu)
 	return adreno_is_a612(gpu);
 }
 
+static inline int adreno_is_a616(const struct adreno_gpu *gpu)
+{
+	return adreno_is_revn(gpu, 616);
+}
+
 static inline int adreno_is_a618(const struct adreno_gpu *gpu)
 {
 	return adreno_is_revn(gpu, 618);
@@ -505,10 +510,11 @@ static inline int adreno_is_a610_family(const struct adreno_gpu *gpu)
 	       adreno_is_a702(gpu);
 }
 
-/* TODO: 615/616 */
+/* TODO: 615 */
 static inline int adreno_is_a615_family(const struct adreno_gpu *gpu)
 {
-	return adreno_is_a618(gpu) ||
+	return adreno_is_a616(gpu) ||
+	       adreno_is_a618(gpu) ||
 	       adreno_is_a619(gpu);
 }
 

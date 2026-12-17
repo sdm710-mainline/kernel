@@ -759,6 +759,37 @@ static const struct adreno_info a6xx_gpus[] = {
 			{ 163, 3 },
 		),
 	}, {
+		.chip_ids = ADRENO_CHIP_IDS(0x06010600),
+		.family = ADRENO_6XX_GEN1,
+		.revn = 616,
+		.fw = {
+			[ADRENO_FW_SQE] = "a630_sqe.fw",
+			[ADRENO_FW_GMU] = "a630_gmu.bin",
+		},
+		.gmem = SZ_512K,
+		.quirks = ADRENO_QUIRK_4GB_VA,
+		.inactive_period = DRM_MSM_INACTIVE_PERIOD,
+		.funcs = &a6xx_gpu_funcs,
+		.zapfw = "a615_zap.mdt",
+		.a6xx = &(const struct a6xx_info) {
+			.hwcg = a615_hwcg,
+			.protect = &a630_protect,
+			.gmu_cgc_mode = 0x00000222,
+			.prim_fifo_threshold = 0x0018000,
+		},
+		/*
+		 * Adreno 616 shares the speed bin fuse and the frequency plan
+		 * with Adreno 615, plus speed bin 128 which goes up to 610 MHz.
+		 */
+		.speedbins = ADRENO_SPEEDBINS(
+			{ 0,   0 },
+			{ 90,  0 },
+			{ 105, 1 },
+			{ 146, 2 },
+			{ 163, 3 },
+			{ 128, 4 },
+		),
+	}, {
 		.machine = "qcom,sm7150",
 		.chip_ids = ADRENO_CHIP_IDS(0x06010800),
 		.family = ADRENO_6XX_GEN1,
