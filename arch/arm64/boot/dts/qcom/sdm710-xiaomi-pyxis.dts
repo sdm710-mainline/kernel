@@ -851,11 +851,9 @@
 	vdda-supply = <&vreg_l1a_1p225>;
 
 	panel: panel@0 {
-		status = "okay";
-		compatible = "samsung,ams639rq08";
+		compatible = "samsung,ea8076-f3b";
 		reg = <0>;
 
-		te-gpios = <&tlmm 10 GPIO_ACTIVE_LOW>;
 		reset-gpios = <&tlmm 75 GPIO_ACTIVE_LOW>;
 
 		pinctrl-names = "default", "sleep";
@@ -863,7 +861,7 @@
 		pinctrl-1 = <&panel_sleep>;
 
 		vddio-supply = <&vreg_l11a_1p8>;
-		vdd3p3-supply = <&vreg_l6b_3p0>;
+		vci-supply = <&vreg_l6b_3p0>;
 
 		port {
 			panel_in: endpoint {
