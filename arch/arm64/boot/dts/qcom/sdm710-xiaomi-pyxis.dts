@@ -1237,17 +1237,11 @@
 
 	/* GPIOs for Camera reset/power */
 	cam_front_default: cam-front-default-state {
-		pins = "gpio8";
+		/* AVDD/DVDD enable and reset */
+		pins = "gpio8", "gpio9";
 		function = "gpio";
 		drive-strength = <2>;
 		bias-disable;
-
-		reset-pins {
-			pins = "gpio9";
-			function = "gpio";
-			drive-strength = <2>;
-			input-enable;
-		};
 	};
 
 	cam_rear_tele_default: cam-rear-tele-default-state {
@@ -1313,7 +1307,7 @@
 	};
 
 	/* MicroSD card-detect */
-	sdcard_default: sdc2-cd {
+	sdcard_default: sdc2-cd-default-state {
 		pins = "gpio126";
 		function = "gpio";
 		drive-strength = <2>;
