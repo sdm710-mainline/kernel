@@ -942,6 +942,7 @@ properties:
       - items:
           - enum:
               - google,sargo
+              - xiaomi,pyxis
           - const: qcom,sdm670
 
       - items:
